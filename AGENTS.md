@@ -155,8 +155,15 @@ There is no test suite; validate by building an image and booting it (look for
 - **Console (no RCON):** `docker exec <c> console "<cmd>"` (writes to
   `/tmp/console-in`); or `docker attach` to type at the `>` prompt.
 - **Persistence:** single `/srv/bungeecord` volume; jar stays in the image. Runs as
-  `nonroot` uid `65532` — a bind-mounted volume must be writable by it. On first
-  boot BungeeCord downloads its `modules/` from the Jenkins (needs outbound network).
+  `nonroot` uid `65532` — a bind-mounted volume must be writable by it.
+- **Modules** (`cmd_alert`, `cmd_find`, `cmd_list`, `cmd_send`, `cmd_server`,
+  `reconnect_yaml`): builds **>= 2111** extract them from the jar, builds **<= 666**
+  have their commands built in. Builds **1119–2110 download them from the Jenkins that
+  no longer exists**, so with an empty volume they boot and listen, but answer
+  `Command not found`. Modules in the volume whose version has the same build number
+  and commit are used without a download. On a mismatch, builds from 1232 fail the
+  download and leave the file alone, while 1119–1199 (plain `http://` URL) overwrite
+  it with an HTML redirect page (`Could not load plugin from file modules/…`).
 
 ## Required secrets / vars
 
