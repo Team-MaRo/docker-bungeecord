@@ -6,7 +6,8 @@
 #   1. Render config.yml from BUNGEE__ environment variables (see "Config from
 #      env" below).
 #   2. Assemble the JVM command line (memory + a flags preset + user overrides).
-#   3. exec mc-server-init as PID 1 (own repo github:Team-MaRo/mc-server-init, a
+#   3. Add the command modules that are missing in the volume (old builds only).
+#   4. exec mc-server-init as PID 1 (own repo github:Team-MaRo/mc-server-init, a
 #      flake input). It runs BungeeCord on a PTY so the JLine console keeps its
 #      `>` prompt, forwards the container stdin and a named pipe into the console,
 #      and turns SIGTERM/SIGINT/Ctrl+C into a clean `end` (BungeeCord's graceful
@@ -165,6 +166,31 @@ java_args+=( -jar /opt/bungeecord.jar )
 if [ "$#" -gt 0 ]; then
     note "Running override command: $*"
     exec "$@"
+fi
+
+# ---------------------------------------------------------------------------
+# Command modules (/server, /send, ...). Builds 1119-2053 download them on first
+# start from a Jenkins that no longer exists, so their images bring them along.
+# Only missing files are added; whatever is in the volume is never overwritten.
+# Once BungeeCord has completed modules.yml (version 2), that file says which
+# modules are wanted, so one removed from it stays removed.
+# ---------------------------------------------------------------------------
+if [ -d /opt/bungeecord-modules ]; then
+    mkdir -p modules
+    wanted=all
+    if [ -f modules.yml ] && [ "$(yq '.version // 0' modules.yml)" = 2 ]; then
+        wanted="$(yq '.modules[]' modules.yml)"
+    fi
+    for jar in /opt/bungeecord-modules/*.jar; do
+        name="$(basename "$jar" .jar)"
+        [ -e "modules/${name}.jar" ] && continue
+        if [ "$wanted" != all ] && ! grep -qxF "jenkins://${name}" <<< "$wanted"; then
+            continue
+        fi
+        # Writable (the source is read-only), so a later BungeeCord can update it.
+        install -m 644 "$jar" "modules/${name}.jar"
+        note "added missing module ${name}"
+    done
 fi
 
 # Launch via mc-server-init (PID 1). It runs BungeeCord behind a PTY (so JLine

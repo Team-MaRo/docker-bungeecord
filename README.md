@@ -62,13 +62,14 @@ multi-protocol, so e.g. the `1.16` image also accepts 1.8–1.16 clients; pick t
 | `1.5.0` | `386` | 8 |
 | `1.4.7` | `251` | 8 |
 
-> **Missing commands in builds 1119 to 2110** (tags `1.7.10` to `1.21` and the older builds for
-> Minecraft 26.1): with an empty volume, these images start without `/server`, `/send`, `/find`,
-> `/glist` and `/alert`, and without the module that remembers each player's last server. They
-> download these modules on first start from SpigotMC's Jenkins, which was shut down in December
-> 2026. A volume that already has the modules of the same build keeps working. Newer and older
-> images don't need the download; as BungeeCord is multi-protocol, `latest` is usually the better
-> choice.
+> **Commands in the images from `1.7.10` to `1.21`:** BungeeCord builds 1119 to 2110 download `/server`,
+> `/send`, `/find`, `/glist`, `/alert` and the module that remembers each player's last server on
+> first start, from a Jenkins that SpigotMC shut down in December 2026. The images in this table
+> therefore bring these modules along, compiled here from the same BungeeCord source (they are not
+> SpigotMC's original files). On start, a module is only added if its file is missing in `modules/`;
+> existing files are never overwritten. To get a module from the image, delete its file and restart.
+> The older builds for Minecraft 26.1 (`2080` to `2107`) are no longer rebuilt and start without these
+> commands.
 
 Each image runs on the **JDK it was compiled with** — the Java that was current when that build was
 made (its manifest `Build-Jdk`), floored to JDK 8 (nixpkgs has no JRE 7). Verified `Build-Jdk`

@@ -69,6 +69,11 @@
         then "https://github.com/SpigotMC/BungeeCord/releases/download/build/b${build}/BungeeCord.jar"
         else "https://github.com/Team-MaRo/docker-bungeecord/releases/download/jenkins-jars/BungeeCord-${build}.jar";
 
+      # build# -> { rev, hash } of the BungeeCord source, for the builds that used to
+      # download their command modules from Jenkins (see modulesLayer). Builds from
+      # 2111 bundle the modules, builds up to 666 have their commands built in.
+      modules = builtins.fromJSON (builtins.readFile ./modules.json);
+
       # docker/metadata-action labels (KEY=VAL\n…) serialised to JSON by CI and read
       # via `--impure`. The ONLY impure input — image metadata, not a build artifact.
       labelsJson = builtins.getEnv "DOCKER_LABELS_JSON";
@@ -128,6 +133,47 @@
             hash = versions.${build}.sha256;
           };
 
+          # Compile a build's default modules from its own source commit and put them
+          # at /opt/bungeecord-modules; the entrypoint copies the missing ones into the
+          # volume. BungeeCord only uses a module without downloading it if the version
+          # in plugin.yml names its own commit and build number, so that comes from the
+          # jar's manifest, in the format of BungeeCord's own build
+          # ("git:<module>:<version>:<commit>:<build>").
+          modulesLayer = build:
+            let
+              src = pkgs.fetchFromGitHub {
+                owner = "SpigotMC";
+                repo = "BungeeCord";
+                inherit (modules.${build}) rev hash;
+              };
+            in
+            pkgs.runCommand "bungeecord-modules-${build}"
+              {
+                nativeBuildInputs = [ pkgs.jdk8_headless pkgs.unzip pkgs.strip-nondeterminism ];
+              } ''
+              # Manifest lines wrap at 72 bytes; a continuation starts with a space.
+              version="$(unzip -p ${jar build} META-INF/MANIFEST.MF | tr -d '\r"' \
+                | sed -e ':a' -e 'N' -e '$!ba' -e 's/\n //g' | sed -n 's/^Implementation-Version: //p')"
+              modules=$out/opt/bungeecord-modules
+              mkdir -p $modules
+              for dir in cmd-alert cmd-find cmd-list cmd-send cmd-server reconnect-yaml; do
+                module=${src}/module/$dir
+                name="''${dir//-/_}"
+                description="$(sed -n 's:.*<description>\(.*\)</description>.*:\1:p' $module/pom.xml)"
+                mkdir $name
+                javac -nowarn -encoding UTF-8 -source 8 -target 8 -d $name \
+                  -cp ${jar build}:${pkgs.lombok}/share/java/lombok.jar \
+                  $(find $module/src/main/java -name '*.java')
+                sed -e "s|\''${project.name}|$name|" \
+                  -e "s|\''${describe}|''${version/BungeeCord-Bootstrap/$name}|" \
+                  -e "s|\''${project.description}|$description|" \
+                  -e "s|\''${module.author}|SpigotMC|" \
+                  $module/src/main/resources/plugin.yml > $name/plugin.yml
+                jar cf $modules/$name.jar -C $name .
+              done
+              strip-nondeterminism $modules/*.jar
+            '';
+
           # Build the image for one BungeeCord build number.
           mkImage = build:
             let
@@ -166,7 +212,7 @@
                   entrypoint
                   console
                   jarLayer
-                ];
+                ] ++ lib.optional (modules ? ${build}) (modulesLayer build);
 
                 enableFakechroot = true;
                 fakeRootCommands = ''

@@ -47,6 +47,7 @@ second repo.
 |---|---|
 | `flake.nix` | Builds the OCI image per build number. Inline version model (no `spigot-build` input): reads `versions.json` + `jdk-boundaries.json`. `jarUrl`/`fetchurl` → `/opt/bungeecord.jar`; JRE from `jdkMajorFor` (the **desired** JRE = last element of the matched boundary). Inputs: `nixpkgs`, `nix-utils`, `mc-server-init`. Exposes `.#imageMatrix` + `.#latestBuild`. |
 | `versions.json` | `build# → { mc, sha256 }`, newest first. The set of images. Hashes are SRI (`sha256-…`). |
+| `modules.json` | `build# → { rev, hash }`: BungeeCord source commit for the old builds whose command modules we compile ourselves. Complete; newer builds bundle their modules. |
 | `jdk-boundaries.json` | `[[<min build#> <min JRE> <desired JRE>], …]`, newest-first; first bound the build is `>=` to wins. The image **runs on the desired** JRE; min is the bytecode floor (reference). |
 | `src/entrypoint.sh` | Renders `config.yml` from `BUNGEE__` env (via `yq`), defaults the listener to `0.0.0.0:25565`, builds the JVM command, forwards leading-option CLI args to BungeeCord, then `exec mc-server-init --stop-command end -- java …` (PID 1). Packaged with `writeShellApplication`. |
 | `.github/workflows/docker.yml` | `matrix` (from `.#imageMatrix`; `workflow_dispatch` selector `all`/`latest`/`missing`/`<build#>`, default `all`; `missing` diffs vs Docker Hub tags via `dockerhub-tags.sh`; push→`latest`, schedule→`missing`) → `docker-build` (Nix image per build × arch + SBOM) → `docker-manifest` (multi-arch manifest, cosign sign/attest; tags = `<build#>` + `<mc>` + `latest`-on-newest) → `docker-attest` (SLSA) → `tag` (git `build-<n>` tag per build). |
@@ -159,11 +160,15 @@ There is no test suite; validate by building an image and booting it (look for
 - **Modules** (`cmd_alert`, `cmd_find`, `cmd_list`, `cmd_send`, `cmd_server`,
   `reconnect_yaml`): builds **>= 2111** extract them from the jar, builds **<= 666**
   have their commands built in. Builds **1119–2110 download them from the Jenkins that
-  no longer exists**, so with an empty volume they boot and listen, but answer
-  `Command not found`. Modules in the volume whose version has the same build number
-  and commit are used without a download. On a mismatch, builds from 1232 fail the
-  download and leave the file alone, while 1119–1199 (plain `http://` URL) overwrite
-  it with an HTML redirect page (`Could not load plugin from file modules/…`).
+  no longer exists**, so the ones we build (`modules.json`) carry them at
+  `/opt/bungeecord-modules`, compiled by `modulesLayer` in `flake.nix` from the build's
+  own source commit. The entrypoint copies a module into the volume **only if the file
+  is missing**, and leaves out modules the user removed from `modules.yml`.
+- **BungeeCord itself checks the module versions** after that: same build number and
+  commit → used as is. On a mismatch (e.g. the volume comes from another build),
+  builds from 1232 fail the download and keep the old file, while 1119–1199 (plain
+  `http://` URL) overwrite it with an HTML redirect page (`Could not load plugin from
+  file modules/…`). Fix for both: delete the file and restart.
 
 ## Required secrets / vars
 
