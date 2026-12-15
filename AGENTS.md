@@ -12,25 +12,26 @@ files, and the workflows.
 
 Unlike its sibling `docker-spigot` (which consumes jars from a separate
 `spigot-build` repo because Spigot must be compiled), **BungeeCord jars are
-prebuilt Jenkins artifacts**, so the version/hash data lives **inline here** — no
+prebuilt by SpigotMC**, so the version/hash data lives **inline here** — no
 second repo.
 
 ## Big picture
 
 - **Built with Nix**, not a Dockerfile (`flake.nix`, `dockerTools.streamLayeredImage`).
-  One image per BungeeCord **Jenkins build number**: `packages.<sys>."<build>"`
+  One image per BungeeCord **build number**: `packages.<sys>."<build>"`
   (+ `default`/`dockerImage` = newest). The jar is a **hash-pinned `fetchurl`**
   baked at `/opt/bungeecord.jar`; the version is chosen by **attribute**
   (`.#"<build>"`), not an env var.
-- **Versioning is by Jenkins build number, not semver.** `versions.json` maps
+- **Versioning is by build number, not semver.** `versions.json` maps
   `build# → { mc, sha256 }`. We publish the **last build before each Minecraft
   version bump** (so there's an image per MC version BungeeCord ever supported),
   discovered from each jar's manifest `Implementation-Version` (from build 2111,
   whose manifest has none: from the nested `META-INF/libraries/bungeecord-api-<mc>-…jar`).
-- **The jar is fetched from the SpigotMC Jenkins.** Cloudflare 403s non-browser
-  User-Agents, so the `fetchurl` sends a browser UA via `curlOptsList` (the
-  default Nix/curl UA gets blocked). Path rule: build **< 680 → `proxy/target`**,
-  else **`bootstrap/target`** (`…/<build>/artifact/<sub>/target/BungeeCord.jar`).
+- **The jar is fetched from GitHub releases** (`jarUrl` in `flake.nix`): builds
+  **>= 2112** from [SpigotMC/BungeeCord](https://github.com/SpigotMC/BungeeCord/releases)
+  (tag `build/b<build>`), older ones from this repo's **`jenkins-jars`** release
+  (`BungeeCord-<build>.jar`). SpigotMC shut down its Jenkins in December 2026 and
+  the older builds went with it, so **never delete the `jenkins-jars` release**.
 - **Per-build runtime JRE** from `jdk-boundaries.json` — see below.
 - **Multi-arch**: `forAllSystems` (x86_64-linux + aarch64-linux); `streamLayeredImage`
   is single-arch, so CI builds each arch on a native runner and stitches a manifest.
@@ -44,12 +45,12 @@ second repo.
 
 | Path | Role |
 |---|---|
-| `flake.nix` | Builds the OCI image per build number. Inline version model (no `spigot-build` input): reads `versions.json` + `jdk-boundaries.json`. `jarUrl`/`fetchurl` (Cloudflare UA) → `/opt/bungeecord.jar`; JRE from `jdkMajorFor` (the **desired** JRE = last element of the matched boundary). Inputs: `nixpkgs`, `nix-utils`, `mc-server-init`. Exposes `.#imageMatrix` + `.#latestBuild`. |
+| `flake.nix` | Builds the OCI image per build number. Inline version model (no `spigot-build` input): reads `versions.json` + `jdk-boundaries.json`. `jarUrl`/`fetchurl` → `/opt/bungeecord.jar`; JRE from `jdkMajorFor` (the **desired** JRE = last element of the matched boundary). Inputs: `nixpkgs`, `nix-utils`, `mc-server-init`. Exposes `.#imageMatrix` + `.#latestBuild`. |
 | `versions.json` | `build# → { mc, sha256 }`, newest first. The set of images. Hashes are SRI (`sha256-…`). |
 | `jdk-boundaries.json` | `[[<min build#> <min JRE> <desired JRE>], …]`, newest-first; first bound the build is `>=` to wins. The image **runs on the desired** JRE; min is the bytecode floor (reference). |
 | `src/entrypoint.sh` | Renders `config.yml` from `BUNGEE__` env (via `yq`), defaults the listener to `0.0.0.0:25565`, builds the JVM command, forwards leading-option CLI args to BungeeCord, then `exec mc-server-init --stop-command end -- java …` (PID 1). Packaged with `writeShellApplication`. |
 | `.github/workflows/docker.yml` | `matrix` (from `.#imageMatrix`; `workflow_dispatch` selector `all`/`latest`/`missing`/`<build#>`, default `all`; `missing` diffs vs Docker Hub tags via `dockerhub-tags.sh`; push→`latest`, schedule→`missing`) → `docker-build` (Nix image per build × arch + SBOM) → `docker-manifest` (multi-arch manifest, cosign sign/attest; tags = `<build#>` + `<mc>` + `latest`-on-newest) → `docker-attest` (SLSA) → `tag` (git `build-<n>` tag per build). |
-| `.github/workflows/bump-latest.yml` | Resolves `lastStableBuild` → concrete build#, prefetches the jar hash + MC version, updates `versions.json`, and **commits directly to the default branch** via `secrets.GH_PAT` (the CI account that bypasses branch protection; one new commit per bump — never amend: the checkout is shallow, so an amend would orphan the history). Family model: a new build of the current MC version rolls that entry; a new version is added (freezing the previous). |
+| `.github/workflows/bump-latest.yml` | Resolves SpigotMC's latest GitHub release → concrete build#, prefetches the jar hash + MC version, updates `versions.json`, and **commits directly to the default branch** via `secrets.GH_PAT` (the CI account that bypasses branch protection; one new commit per bump — never amend: the checkout is shallow, so an amend would orphan the history). Family model: a new build of the current MC version rolls that entry; a new version is added (freezing the previous). |
 | `.github/workflows/check-outdated.yml` | Weekly watchdog over the newest build's **image**: builds the StopOnStart plugin, pulls + boots the image behind it, and on missing/broken/`this build is outdated` dispatches `docker.yml`. Also the keepalive (re-arms the schedules). |
 | `.github/check-outdated/StopOnStart.java` + `plugin.yml` | Tiny BungeeCord plugin (`onEnable()` → delayed `ProxyServer.getInstance().stop()`). Built in CI (not committed; `StopOnStart.jar` is gitignored). Uses only the long-stable API so it loads on builds 251→current. |
 | `.github/scripts/dockerhub-tags.sh` | Lists a public repo's Docker Hub tags (for the `missing` selector). |
@@ -67,7 +68,7 @@ All boundaries were found empirically (manifest `Build-Jdk` + booting):
 | 1.4.7 – 1.16 | 251 … 1575 | 8 |
 | 1.17 – 1.19 | 1609 / 1636 / 1708 | 11 |
 | 1.20 – 1.21 | 1848 / 2053 | 17 |
-| 26.1 (year-based) | 2080 | 21 |
+| 26.1 (year-based) | newest | 21 |
 
 `Build-Jdk` transitions: **8→11 at build 1604, 11→17 at 1724, 17→21 at 2063**.
 Two runtime constraints the contemporary choice steers clear of: the bytecode
@@ -85,15 +86,15 @@ nix eval --json .#imageMatrix
 nix eval --raw  .#latestBuild
 
 # Build one image locally (needs Linux + Nix). --impure only feeds labels.
-nix build --impure '.#"2080"'          # or .#default / .#dockerImage for the newest
-docker load < result                   # then: docker run -p 25565:25565 d3strukt0r/bungeecord:2080
+nix build --impure '.#"2053"'          # or .#default / .#dockerImage for the newest
+docker load < result                   # then: docker run -p 25565:25565 d3strukt0r/bungeecord:2053
 
 # No local Nix (Windows/macOS)? Build inside the nixos/nix container (cold /nix
 # re-fetches ~1.2 GB each run; don't mount a volume over /nix — it hides nix itself):
 docker run --rm -v "C:/path/to/docker-bungeecord:/work" -v "C:/tmp:/out" -w /work nixos/nix \
   sh -c "nix build --extra-experimental-features 'nix-command flakes' '.#default' -o /tmp/result \
          && rm -f /out/image.tar && install -m644 \$(readlink -f /tmp/result) /out/image.tar"
-docker load -i /tmp/image.tar          # tag is :2080; re-tag :latest if needed
+docker load -i /tmp/image.tar          # tag is the build number; re-tag :latest if needed
 
 # Build the StopOnStart plugin (compile against a BungeeCord jar; --release 8).
 # Builds >= 2111 nest the API under META-INF/libraries/, so add those jars too:
@@ -115,9 +116,6 @@ There is no test suite; validate by building an image and booting it (look for
   build on *any* finding** (even info). E.g. `tr 'A-Z' 'a-z'` trips SC2018/SC2019 —
   use POSIX classes (`tr '[:upper:]' '[:lower:]'`). `bash -n` is not enough; mind
   shellcheck.
-- **Jar fetch needs a browser User-Agent** (`curlOptsList` in `flake.nix`) —
-  Cloudflare in front of `hub.spigotmc.org` 403s the default Nix/curl UA. The
-  bump/check workflows that hit the Jenkins set the same UA.
 - **Every workflow job and step has a `name:`**; actions are pinned to major
   versions (Dependabot tracks minors).
 - **Files must be LF.** Nix's inline `''…''` build scripts break on CRLF

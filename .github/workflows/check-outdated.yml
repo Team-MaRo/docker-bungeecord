@@ -57,14 +57,11 @@ jobs:
       # under META-INF/libraries/, so those jars go on the classpath as well
       # (unzip exits 11 when an older, flat jar has none).
       - name: Build StopOnStart plugin
-        env:
-          UA: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
         run: |
           set -euo pipefail
           build="${{ steps.prep.outputs.version }}"
-          sub=$([ "$build" -lt 680 ] && echo proxy || echo bootstrap)
-          curl -gfsSL -H "User-Agent: $UA" -H 'Accept: */*' -o bungeecord.jar \
-            "https://hub.spigotmc.org/jenkins/job/BungeeCord/${build}/artifact/${sub}/target/BungeeCord.jar"
+          curl -fsSL -o bungeecord.jar \
+            "https://github.com/SpigotMC/BungeeCord/releases/download/build/b${build}/BungeeCord.jar"
           unzip -qo bungeecord.jar 'META-INF/libraries/*' -d bungeecord-libs || [ $? -eq 11 ]
           shopt -s nullglob
           cp=bungeecord.jar

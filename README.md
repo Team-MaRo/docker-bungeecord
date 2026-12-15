@@ -13,11 +13,14 @@ multi-architecture Docker image, built with Nix.
 
 ## How it is built
 
-`flake.nix` produces one image per BungeeCord Jenkins **build number** with
-`dockerTools.streamLayeredImage`. The BungeeCord jar is a hash-pinned fetch from the SpigotMC
-Jenkins (`versions.json`), the runtime JDK is chosen per build (`jdk-boundaries.json`), and the
-proxy runs behind [`mc-server-init`](https://github.com/Team-MaRo/mc-server-init) as PID 1 (PTY
-console, named-pipe command injection, and a graceful `end` on `SIGTERM`). Images are built for
+`flake.nix` produces one image per BungeeCord **build number** with
+`dockerTools.streamLayeredImage`. The BungeeCord jar is a hash-pinned fetch (`versions.json`) from
+[SpigotMC's GitHub releases](https://github.com/SpigotMC/BungeeCord/releases), or from this
+repository's [`jenkins-jars` release](https://github.com/Team-MaRo/docker-bungeecord/releases/tag/jenkins-jars)
+for builds before 2112, which SpigotMC no longer offers. The runtime JDK is chosen per build
+(`jdk-boundaries.json`), and the proxy runs behind
+[`mc-server-init`](https://github.com/Team-MaRo/mc-server-init) as PID 1 (PTY console, named-pipe
+command injection, and a graceful `end` on `SIGTERM`). Images are built for
 `linux/amd64` and `linux/arm64` and published as a single multi-arch manifest, signed with cosign,
 with an SBOM and SLSA provenance.
 
@@ -28,7 +31,7 @@ Published on [Docker Hub][docker]:
 | Tag | Meaning |
 | --- | --- |
 | `latest` | The newest stable build (also tagged with its build number) |
-| `<build>` | A specific Jenkins build number, e.g. `2080`, `1119` |
+| `<build>` | A specific BungeeCord build number, e.g. `2080`, `1119` |
 | `<mc>` | The Minecraft version that build targets, e.g. `26.1`, `1.7.10` |
 
 Every Minecraft version BungeeCord has supported is published — the **last build before support
@@ -39,7 +42,7 @@ multi-protocol, so e.g. the `1.16` image also accepts 1.8–1.16 clients; pick t
 
 | Minecraft | Build | Runtime JDK |
 | --------- | ----- | ----------- |
-| `26.1` (= `latest`) | `2080` | 21 |
+| `26.1` (= `latest`) | the newest build | 21 |
 | `1.21` | `2053` | 17 |
 | `1.20` | `1848` | 17 |
 | `1.19` | `1708` | 11 |
@@ -225,7 +228,7 @@ player_limit: -1
 ## Built with
 
 - [Nix](https://nixos.org/) — reproducible, multi-arch image builds
-- [BungeeCord](https://hub.spigotmc.org/jenkins/job/BungeeCord/) — the proxy software
+- [BungeeCord](https://github.com/SpigotMC/BungeeCord) — the proxy software
 - [mc-server-init](https://github.com/Team-MaRo/mc-server-init) — PID-1 console/signal handling
 - [GitHub Actions](https://github.com/features/actions) — CI/CD
 

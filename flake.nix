@@ -26,7 +26,7 @@
       port = 25565; # exposed/health-checked port; the entrypoint defaults the
                     # BungeeCord listener to this (the conventional Minecraft port)
 
-      # BungeeCord jars are prebuilt Jenkins artifacts, identified by build NUMBER
+      # BungeeCord jars are prebuilt by SpigotMC, identified by build NUMBER
       # (not semver). We pin each build's published jar by hash and fetch it
       # directly. `versions.json` is build# -> { mc, sha256 }; add/replace the
       # newest with .github/workflows/bump-latest.yml.
@@ -61,13 +61,13 @@
         "25" = pkgs.jdk25_headless;
       };
 
-      # Cloudflare in front of hub.spigotmc.org 403s non-browser User-Agents, so the
-      # jar fetch must send a browser UA (the default Nix/curl UA gets blocked).
-      jenkinsUA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36";
-      # Builds < 680 published the jar under proxy/target; >= 680 under bootstrap/target.
+      # SpigotMC publishes builds as GitHub releases, starting with 2112. Older ones
+      # were only on its Jenkins, which is gone; our own `jenkins-jars` release has
+      # the ones we pin.
       jarUrl = build:
-        let sub = if lib.toInt build < 680 then "proxy" else "bootstrap";
-        in "https://hub.spigotmc.org/jenkins/job/BungeeCord/${build}/artifact/${sub}/target/BungeeCord.jar";
+        if lib.toInt build >= 2112
+        then "https://github.com/SpigotMC/BungeeCord/releases/download/build/b${build}/BungeeCord.jar"
+        else "https://github.com/Team-MaRo/docker-bungeecord/releases/download/jenkins-jars/BungeeCord-${build}.jar";
 
       # docker/metadata-action labels (KEY=VAL\n…) serialised to JSON by CI and read
       # via `--impure`. The ONLY impure input — image metadata, not a build artifact.
@@ -126,7 +126,6 @@
           jar = build: pkgs.fetchurl {
             url = jarUrl build;
             hash = versions.${build}.sha256;
-            curlOptsList = [ "--user-agent" jenkinsUA ];
           };
 
           # Build the image for one BungeeCord build number.
@@ -211,7 +210,7 @@
               ${dockerImageStream} | ${fixHistoryScript} > $out
             '';
 
-          # One image per build: `nix build --impure .#"2080"`.
+          # One image per build: `nix build --impure .#"2053"`.
           perBuild = lib.genAttrs builds mkImage;
         in
         perBuild // {

@@ -78,7 +78,7 @@ jobs:
           set -euo pipefail
           full="$(nix eval --json .#imageMatrix)"   # [{bungeecord, mc, java}]
           event='${{ github.event_name }}'
-          # BungeeCord versions are Jenkins build NUMBERS → plain numeric sort.
+          # BungeeCord versions are build NUMBERS → plain numeric sort.
           SORT='sort_by(.bungeecord | tonumber)'
           latest="$(printf '%s' "$full" | jq -r "$SORT | last | .bungeecord // \"\"")"
 

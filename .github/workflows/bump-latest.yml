@@ -1,7 +1,8 @@
 name: Bump latest build
 
-# BungeeCord's `lastStableBuild` is a moving pointer; a hash-pinned fetch would go
-# stale the moment SpigotMC publishes a new build. This resolves the pointer to a
+# SpigotMC publishes every BungeeCord build as a GitHub release tagged
+# `build/b<number>`. The latest release is a moving pointer; a hash-pinned fetch
+# would go stale the moment a new build appears. This resolves the pointer to a
 # concrete build NUMBER, pins its jar hash + Minecraft version into versions.json,
 # and commits it straight to the default branch (using GH_PAT, the CI account that
 # bypasses commit restrictions). We pin the last build of every Minecraft version:
@@ -20,14 +21,10 @@ concurrency:
   group: bump-latest-${{ github.ref }}
   cancel-in-progress: false
 
-env:
-  # Cloudflare in front of hub.spigotmc.org 403s non-browser User-Agents.
-  UA: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
-
 jobs:
   bump:
     runs-on: ubuntu-latest
-    name: Pin lastStableBuild
+    name: Pin latest build
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -41,14 +38,16 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-      - name: Resolve + pin lastStableBuild
+      - name: Resolve + pin latest build
         id: bump
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          api="https://hub.spigotmc.org/jenkins/job/BungeeCord/lastStableBuild/api/json?tree=number"
-          build="$(curl -gfsSL -H "User-Agent: $UA" -H 'Accept: application/json' "$api" | jq -r '.number')"
-          [ -n "$build" ] && [ "$build" != null ] || { echo "could not resolve lastStableBuild"; exit 1; }
-          echo "Resolved lastStableBuild = $build"
+          tag="$(gh api repos/SpigotMC/BungeeCord/releases/latest --jq .tag_name)"
+          build="${tag#build/b}"
+          [[ "$build" =~ ^[0-9]+$ ]] || { echo "::error::no build number in the latest BungeeCord release tag '$tag'"; exit 1; }
+          echo "Resolved latest build = $build"
 
           if jq -e --arg b "$build" 'has($b)' versions.json >/dev/null; then
             echo "build $build already pinned — nothing to do"
@@ -56,9 +55,8 @@ jobs:
             exit 0
           fi
 
-          sub=$([ "$build" -lt 680 ] && echo proxy || echo bootstrap)
-          url="https://hub.spigotmc.org/jenkins/job/BungeeCord/${build}/artifact/${sub}/target/BungeeCord.jar"
-          curl -gfsSL -H "User-Agent: $UA" -H 'Accept: */*' -o bc.jar "$url"
+          curl -fsSL -o bc.jar \
+            "https://github.com/SpigotMC/BungeeCord/releases/download/build/b${build}/BungeeCord.jar"
 
           # SRI hash (sha256-<base64>) — matches what nix fetchurl expects.
           sha="sha256-$(openssl dgst -sha256 -binary bc.jar | base64 -w0)"
