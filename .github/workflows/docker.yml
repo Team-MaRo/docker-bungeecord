@@ -139,7 +139,8 @@ jobs:
       matrix:
         include: ${{ fromJson(needs.matrix.outputs.docker_build_matrix) }}
 
-    name: Build bungeecord:${{ matrix.bungeecord }} (${{ matrix.arch }})
+    # A pull request builds only the newest version: a fixed name, for the branch rules to require.
+    name: Build bungeecord:${{ github.event_name == 'pull_request' && 'latest' || matrix.bungeecord }} (${{ matrix.arch }})
 
     steps:
       - name: Checkout
